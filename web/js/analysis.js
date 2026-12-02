@@ -23,7 +23,9 @@ export const SEGMENT_DEFAULTS = {
   maxGapMs: 30,           // no input for this long mid-flick...
   liftSpeedFrac: 0.25,    // ...right after moving faster than this share of peak speed = mouse lifted
   rampMs: 8,              // counts in an event are spread over at most this long before it
-  maxBlankLagMs: 40,      // probe trials: the target must vanish within this long of movement onset
+  maxBlankLagMs: 60,      // probe trials: the target must vanish within this long of movement onset
+                          // (vision needs about 100 ms to steer a movement; a slow start to a near
+                          // target reaches the 0.25 deg blanking threshold some 40-50 ms after onset)
 };
 
 export const FIT_DEFAULTS = {

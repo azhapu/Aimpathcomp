@@ -22,8 +22,12 @@ The fix removes the cause instead of trying to model it out afterwards.
 
 * Every other outward target is a **probe** (`schedule.js`), balanced across
   directions and amplitudes. Return flicks to the centre stay visible.
-* On a probe, the target and the grid vanish as soon as the hand has covered 2%
-  of the distance (`aim-task.js`, `trackProbe`). This is checked on raw counts in
+* On a probe, the target and the grid vanish as soon as the hand has moved 2%
+  of the distance (at least 0.25° of view) toward the target, within about 45° of
+  its direction, so a twitch or drift does not trigger it (`aim-task.js`,
+  `trackProbe`). A fixed frame and a short line on screen show that the target
+  was hidden on purpose. If the flick never gets going, the trial ends 450 ms
+  after the hand stops instead of leaving a blank screen. This is checked on raw counts in
   the input handler, so it happens within a few milliseconds. Vision needs about
   100 ms to steer a movement, so there is nothing left for a correction to act on.
 * The trial ends at the **first stop**: no input for 80 ms, or speed below 8% of
@@ -31,7 +35,7 @@ The fix removes the cause instead of trying to model it out afterwards.
 * `analyzeTrial` treats a probe's endpoint as the first stop or reversal. The
   re-acceleration and jerk events exist to cut off overlapping visual
   corrections; on a probe they would only cut a clean movement short.
-  `blankMs` is logged, and a probe whose target vanished more than 40 ms after
+  `blankMs` is logged, and a probe whose target vanished more than 60 ms after
   onset is rejected (`late-blank`).
 * `fitProfile` fits the profile **from probes only** once there are at least 60
   of them (`source: 'auto'`). Below that it falls back to all flicks and says so.

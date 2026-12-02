@@ -11,8 +11,11 @@ const D2R = Math.PI / 180;
 const START_RADIUS = 1.5;   // deg, the first centre target of a round
 const NEAR_Z = 0.08;
 // Probe trials (target hidden at movement onset, see analysis.js):
-const BLANK_FRAC = 0.02;    // hide once the hand has covered 2% of the distance (well inside the ~100 ms visual loop)
-const BLANK_MIN = 2;        // ...and at least this many counts, so sensor noise does not trigger it
+const BLANK_FRAC = 0.02;    // hide once the hand has covered 2% of the distance toward the target
+                            // (well inside the ~100 ms it takes vision to steer a movement)
+const BLANK_MIN_DEG = 0.25; // ...and at least this much view angle, so a twitch or sensor jitter does not
+const BLANK_COS = 0.7;      // ...heading within about 45 deg of the target, so drifting the other way does not
+const STALL_MS = 450;       // hidden but the flick never got going: end the trial instead of leaving a blank screen
 const STOP_MS = 80;         // a probe ends when the hand has been (nearly) still this long
 const STOP_SPEED_FRAC = 0.08;  // "nearly still": below this share of the flick's peak speed
 const SPEED_WINDOW_MS = 16;
@@ -173,9 +176,13 @@ export class AimTask {
     const L = this.live;
     const reqLen = Math.hypot(tr.req[0], tr.req[1]);
     const disp = Math.hypot(a.x, a.y);
-    if (!this.blanked && disp >= Math.max(BLANK_MIN, BLANK_FRAC * reqLen)) {
-      this.blanked = true;
-      tr.blankMs = r2(t);
+    if (!this.blanked && reqLen > 0) {
+      // Hide only for a real start toward the target: far enough and in roughly the right direction.
+      const along = (a.x * tr.req[0] + a.y * tr.req[1]) / reqLen;
+      if (along >= Math.max(BLANK_MIN_DEG / this.dpc, BLANK_FRAC * reqLen) && along >= BLANK_COS * disp) {
+        this.blanked = true;
+        tr.blankMs = r2(t);
+      }
     }
     L.win.push([t, a.x, a.y]);
     while (L.win.length > 2 && L.win[1][0] <= t - SPEED_WINDOW_MS) L.win.shift();
@@ -211,10 +218,11 @@ export class AimTask {
     if (this.state === 'running' && this.trial) {
       const now = performance.now();
       const L = this.live, tr = this.trial;
-      if (tr.probe && this.blanked && L.reached) {
+      const rel = now - this.spawnTs;
+      const stalled = tr.probe && this.blanked && !L.reached && rel - this.acc.lastT >= STALL_MS;
+      if (stalled || (tr.probe && this.blanked && L.reached)) {
         // A mouse sends nothing while still, so "no input for STOP_MS" is a stop too.
-        const rel = now - this.spawnTs;
-        if (rel - this.acc.lastT >= STOP_MS || (L.lowSince !== null && rel - L.lowSince >= STOP_MS)) {
+        if (stalled || rel - this.acc.lastT >= STOP_MS || (L.lowSince !== null && rel - L.lowSince >= STOP_MS)) {
           tr.probeStopped = true;
           this.finishTrial(false, now);
           this.advance(now);
@@ -348,7 +356,21 @@ export class AimTask {
     ctx.fillStyle = '#0a0d12';
     ctx.fillRect(0, 0, W, H);
     if (this.blanked) {
-      // Probe: no target and no grid (the grid would show how far the view has turned).
+      // Probe: no target and no moving grid (it would show how far the view has turned).
+      // A fixed frame and a short line make it clear the target was hidden on purpose.
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.15, W / 2, H / 2, Math.max(W, H) * 0.7);
+      g.addColorStop(0, 'rgba(157, 140, 255, 0.05)');
+      g.addColorStop(1, 'rgba(157, 140, 255, 0.16)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(157, 140, 255, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(10, 10, W - 20, H - 20);
+      ctx.fillStyle = 'rgba(236, 235, 250, 0.75)';
+      ctx.font = '600 15px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Hidden target: finish the flick where it was and stop', W / 2, H - 36);
+      ctx.textAlign = 'start';
       this.drawCrosshair(ctx, W, H);
       return;
     }

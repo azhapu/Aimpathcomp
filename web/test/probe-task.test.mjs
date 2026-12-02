@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 
 // Minimal browser stand-ins: AimTask only draws to a 2D context and listens for events.
 let now = 0;
-const noop = () => {};
+const gradient = { addColorStop() {} };
+const noop = () => gradient;
 const ctx2d = new Proxy({}, { get: (_, k) => (k === 'setTransform' ? noop : typeof k === 'string' ? noop : undefined), set: () => true });
 globalThis.window = { addEventListener: noop, removeEventListener: noop, devicePixelRatio: 1 };
 globalThis.document = { addEventListener: noop, removeEventListener: noop, pointerLockElement: null, exitPointerLock: noop };
@@ -78,5 +79,36 @@ test('clicks during a probe are logged and cannot hit the hidden target', () => 
   task.onButton(0, now + 320);
   assert.ok(task.trial, 'the click did not end the probe');
   assert.deepEqual(task.trial.clickLog.map((c) => c.hit), [false]);
+  task.destroy();
+});
+
+test('a twitch or drift away from the target does not hide it', () => {
+  now = 9000;
+  const task = new AimTask({ canvas, degPerCount: DPC, rounds: [{ index: 1, targets: [{ theta: 0, ampDeg: 16, radiusDeg: 16 / 14, probe: true }] }] });
+  task.state = 'running';
+  task.target = { kind: 'centre', yaw: 0, pitch: 0, radiusDeg: 1.5 };
+  task.onButton(0, now);
+  // Jitter of a few counts, then a drift of 40 counts the wrong way (left, target is right).
+  task.onMove(3, -2, now + 50); task.onMove(-4, 2, now + 60);
+  assert.equal(task.blanked, false, 'jitter hid the target');
+  for (let i = 1; i <= 8; i++) task.onMove(-5, 0, now + 100 + i * 5);
+  assert.equal(task.blanked, false, 'moving away hid the target');
+  task.destroy();
+});
+
+test('a hidden target whose flick never gets going ends quickly instead of leaving a blank screen', () => {
+  now = 12000;
+  const task = new AimTask({ canvas, degPerCount: DPC, timeoutMs: 3000, rounds: [{ index: 1, targets: [{ theta: 0, ampDeg: 16, radiusDeg: 16 / 14, probe: true }] }] });
+  task.state = 'running';
+  task.target = { kind: 'centre', yaw: 0, pitch: 0, radiusDeg: 1.5 };
+  task.onButton(0, now);
+  const req = requiredCounts(task.cam, task.target.yaw, task.target.pitch, DPC);
+  now += 250; task.onMove(Math.round(req[0] * 0.05), 0, now); now -= 250;   // a start toward it (5%), then nothing
+  assert.equal(task.blanked, true);
+  const spawn = now;
+  now = spawn + 600; task.tick(now);
+  assert.ok(task.trial, 'still waiting 350 ms after the last movement');
+  now = spawn + 250 + 460; task.tick(now);
+  assert.equal(task.trial, null, 'ended about 450 ms after the hand stopped, not at the 3 s timeout');
   task.destroy();
 });
