@@ -1,5 +1,7 @@
 // Writes web/test/fixtures/sample-session.json: a simulated player doing the
-// Quick calibration (warm-up + 3 rounds) with a known directional bias.
+// Quick calibration (warm-up + 3 rounds) with a known directional bias, a 3 deg
+// grip lean and slightly curved (wrist-arc) flicks. Every other outward target
+// is a probe: no correction, the trial ends at the first stop.
 // The web app's "See an example result" button and "Load session" use it.
 // Run: node web/test/make-sample-session.mjs
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -23,6 +25,9 @@ export const trueBias = (deg) => {
   return 1.03 * (1 + 0.07 * Math.cos(a) - 0.04 * Math.sin(a) + 0.03 * Math.cos(2 * a));
 };
 
+export const TWIST_DEG = 3;                       // the hand leans 3 deg counter-clockwise
+const arc = (deg) => 0.06 * Math.cos((deg * Math.PI) / 180);   // wrist pivot: right and left bulge oppositely
+
 const mj = (tau) => (tau <= 0 ? 0 : tau >= 1 ? 1 : tau ** 3 * (10 - 15 * tau + 6 * tau * tau));
 
 function gauss(rng) {
@@ -33,12 +38,16 @@ function gauss(rng) {
 }
 
 /** One flick from `aim` to `target` (degrees). Returns the trial fields and the final aim. */
-function flick(rng, aim, target, radiusDeg) {
+function flick(rng, aim, target, radiusDeg, probe = false) {
   const req = requiredCounts(aim, target.yaw, target.pitch, DPC);
   const dist = Math.hypot(req[0], req[1]);
   const ux = req[0] / dist, uy = req[1] / dist;
   const theta = vecAngle(req[0], req[1]);
   const primary = trueBias(theta) * dist * (1 + 0.06 * gauss(rng));
+  const head = ((TWIST_DEG + 2 * gauss(rng)) * Math.PI) / 180;
+  const bulge = arc(theta);
+  // Primary in (along, left) of the ideal line: turned by the lean, bowed by the arc.
+  const pa = primary * Math.cos(head), pl = primary * Math.sin(head);
   const radC = radiusDeg / DPC;
   const errAlong = 0.3 * radC * gauss(rng), errLat = 0.3 * radC * gauss(rng);
   const anticipate = rng() < 0.03;
@@ -47,30 +56,38 @@ function flick(rng, aim, target, radiusDeg) {
   const gap = 25 + 30 * rng();
   const d2 = 120 + 40 * rng();
   const lat = 0.03 * dist * gauss(rng);
-  const end = rt + d1 + gap + d2 + 40 + 40 * rng();
+  const end = probe ? rt + d1 + 85 + 20 * rng() : rt + d1 + gap + d2 + 40 + 40 * rng();
   const t = [0], x = [0], y = [0];
   let cx = 0, cy = 0;
   for (let ms = SAMPLE_MS; ms <= end; ms += SAMPLE_MS) {
     const p1 = mj((ms - rt) / d1);
-    const p2 = mj((ms - rt - d1 - gap) / d2);
-    const along = primary * p1 + (dist + errAlong - primary) * p2;
-    const side = lat * p1 * (1 - p2) + errLat * p2;
-    const nx = Math.round(ux * along - uy * side), ny = Math.round(uy * along + ux * side);
+    const p2 = probe ? 0 : mj((ms - rt - d1 - gap) / d2);
+    const bow = 4 * bulge * p1 * (1 - p1);
+    const al = pa * p1 - pl * bow, le = pl * p1 + pa * bow;
+    const along = al + (dist + errAlong - pa) * p2;
+    const left = le + lat * p1 * (1 - p2) + (errLat - pl) * p2;
+    // (along, left) -> HID counts: left of the line is counter-clockwise (screen up for a rightward flick).
+    const nx = Math.round(ux * along + uy * left), ny = Math.round(uy * along - ux * left);
     if (nx !== cx || ny !== cy) { t.push(ms); x.push(nx); y.push(ny); cx = nx; cy = ny; }
   }
   // The recorder closes every trial with the position held until the click.
   const endMs = Math.round(end);
   if (endMs > t[t.length - 1]) { t.push(endMs); x.push(cx); y.push(cy); }
   const finalAim = { yaw: aim.yaw + cx * DPC, pitch: aim.pitch - cy * DPC };
-  const missFirst = rng() < 0.15;
+  const missFirst = !probe && rng() < 0.15;
+  const clickLog = probe ? [] : missFirst ? [{ t: Math.round(rt + d1 + 20), hit: false }, { t: endMs, hit: true }] : [{ t: endMs, hit: true }];
   return {
     req: [Math.round(req[0] * 1000) / 1000, Math.round(req[1] * 1000) / 1000],
     t, x, y,
-    hit: true,
-    hitMs: endMs,
+    probe,
+    hit: !probe,
+    hitMs: probe ? null : endMs,
     endMs,
-    clicks: missFirst ? 2 : 1,
+    clicks: clickLog.length,
+    clickLog,
     timeout: false,
+    probeStopped: probe,
+    blankMs: probe ? Math.round(rt + 12) : null,
     degPerCount: DPC,
     finalAim,
   };
@@ -85,7 +102,7 @@ export function makeSampleSession() {
     round.targets.forEach((spec, index) => {
       const a = (spec.theta * Math.PI) / 180;
       const target = { yaw: spec.ampDeg * Math.cos(a), pitch: spec.ampDeg * Math.sin(a) };
-      const out = flick(rng, aim, target, spec.radiusDeg);
+      const out = flick(rng, aim, target, spec.radiusDeg, !!spec.probe);
       aim = out.finalAim;
       delete out.finalAim;
       trials.push({ kind: 'out', round: round.index, warmup: round.warmup, index, thetaPlanned: spec.theta, ampDeg: spec.ampDeg, radiusDeg: spec.radiusDeg, ...out, applied: null });
@@ -104,7 +121,7 @@ export function makeSampleSession() {
     format: 'omnisens-session',
     version: 1,
     created: '2026-10-21T12:00:00.000Z',
-    simulated: 'Example data from web/test/make-sample-session.mjs: overshoots right and down-right, undershoots up-left, 3% general overshoot.',
+    simulated: 'Example data from web/test/make-sample-session.mjs: overshoots right and down-right, undershoots up-left, 3% general overshoot, leans 3 deg counter-clockwise.',
     settings,
     degPerCount: DPC,
     cm360: (360 / (DPC * DPI)) * 2.54,

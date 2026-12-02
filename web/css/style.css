@@ -1,21 +1,21 @@
-/* omnisens web app - dark gaming-tool look. No external fonts or assets. */
+/* Aimpath web app (built on omnisens) - dark, violet "path" look. No external fonts or assets. */
 
 :root {
-  --bg: #0b0e13;
-  --bg-2: #0f141b;
-  --surface: #131a23;
-  --surface-2: #19222e;
-  --surface-3: #212c3a;
-  --border: #283445;
-  --border-strong: #3a4a60;
-  --text: #e8eef5;
-  --muted: #a3b2c3;
-  --accent: #2ee6c8;
-  --accent-strong: #66f2dc;
-  --accent-ink: #03231e;
-  --accent-soft: rgba(46, 230, 200, 0.12);
+  --bg: #0a0b13;
+  --bg-2: #0e0f1a;
+  --surface: #131423;
+  --surface-2: #191a2e;
+  --surface-3: #22243b;
+  --border: #2b2d48;
+  --border-strong: #3f4266;
+  --text: #ecebfa;
+  --muted: #a9abc8;
+  --accent: #9d8cff;
+  --accent-strong: #bcb0ff;
+  --accent-ink: #120c3d;
+  --accent-soft: rgba(157, 140, 255, 0.14);
   --amber: #ffb547;
-  --violet: #b3a4ff;
+  --violet: #2ee6c8;      /* omnisens teal, kept as the second colour */
   --danger: #ff7a7a;
   --danger-soft: rgba(255, 122, 122, 0.12);
   --ok: #5ee08f;
@@ -41,8 +41,8 @@ body {
   display: flex;
   flex-direction: column;
   background:
-    radial-gradient(1200px 500px at 85% -10%, rgba(46, 230, 200, 0.07), transparent 60%),
-    radial-gradient(900px 400px at -10% 10%, rgba(179, 164, 255, 0.06), transparent 60%),
+    radial-gradient(1200px 520px at 85% -10%, rgba(157, 140, 255, 0.10), transparent 60%),
+    radial-gradient(900px 420px at -10% 10%, rgba(46, 230, 200, 0.05), transparent 60%),
     var(--bg);
   color: var(--text);
   font: 16px/1.55 var(--sans);
@@ -52,7 +52,7 @@ body {
 body.task-open { overflow: hidden; }
 
 a { color: var(--accent-strong); text-underline-offset: 3px; }
-a:hover { color: #9ff7e9; }
+a:hover { color: #d9d2ff; }
 
 h1, h2, h3 { line-height: 1.2; margin: 0 0 0.5em; }
 h1 { font-size: clamp(1.7rem, 3.6vw, 2.6rem); letter-spacing: -0.02em; }
@@ -102,8 +102,13 @@ small { font-size: 0.85em; }
   color: var(--text); text-decoration: none; font-size: 1.2rem; font-weight: 500; letter-spacing: -0.01em;
 }
 .brand b { color: var(--accent); font-weight: 700; }
-.brand-mark { width: 26px; height: 26px; fill: none; stroke: var(--accent); stroke-width: 2.4; }
-.brand-mark .dot { fill: var(--amber); stroke: none; }
+.brand-mark { width: 30px; height: 30px; fill: none; stroke-linecap: round; }
+.brand-mark .bm-ring { stroke: var(--border-strong); stroke-width: 4; }
+.brand-mark .bm-arms { stroke: var(--muted); stroke-width: 4; }
+.brand-mark .bm-ideal { stroke: rgba(255, 255, 255, 0.45); stroke-width: 3; stroke-dasharray: 2.5 5; }
+.brand-mark .bm-path { stroke: var(--accent); stroke-width: 5.5; }
+.brand-mark .bm-target { fill: var(--amber); }
+.brand-mark .bm-dot { fill: var(--accent-strong); }
 
 .mainnav { display: flex; gap: 4px; flex: 1; overflow-x: auto; scrollbar-width: none; }
 .mainnav::-webkit-scrollbar { display: none; }
@@ -308,7 +313,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .more summary { cursor: pointer; color: var(--accent-strong); font-size: 0.92rem; margin-top: 6px; }
 .more ul { margin: 8px 0 0; color: var(--muted); font-size: 0.92rem; }
 
-.headline { border-color: rgba(46, 230, 200, 0.35); }
+.headline { border-color: rgba(157, 140, 255, 0.35); }
 
 .table-wrap { overflow-x: auto; margin: 8px 0; }
 table.values { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -527,3 +532,34 @@ code.hash { word-break: break-all; }
   .verdict-head { gap: 10px; }
   .btn.big { width: 100%; }
 }
+
+/* ---------------------------------------------------------------- Aimpath: path view */
+
+.pathview { border-color: rgba(157, 140, 255, 0.4); background: linear-gradient(180deg, rgba(157, 140, 255, 0.07), transparent 140px), var(--surface); }
+.pathview .card-head { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; justify-content: space-between; }
+.pathview .field.inline { margin: 0; }
+.pathview select { min-width: 10rem; }
+.path-box { border: 1px solid var(--border); border-radius: var(--radius-sm); background: #08090f; overflow: hidden; }
+.path-svg { display: block; width: 100%; height: auto; }
+.pv-tick { stroke: rgba(169, 171, 200, 0.10); stroke-width: 1; }
+.pv-label { fill: var(--muted); font: 11px var(--mono); opacity: 0.7; }
+.pv-ideal { stroke: rgba(255, 255, 255, 0.75); stroke-width: 2; stroke-dasharray: 6 6; }
+.pv-target { fill: rgba(255, 181, 71, 0.16); stroke: var(--amber); stroke-width: 1.5; }
+.pv-start { fill: var(--text); }
+.pv-path { fill: none; stroke: var(--accent); stroke-opacity: 0.18; stroke-width: 1.3; stroke-linejoin: round; }
+.pv-end { fill: var(--amber); fill-opacity: 0.55; }
+.pv-sel { stroke: var(--accent-strong); stroke-opacity: 1; stroke-width: 3; }
+.pv-sel-end { fill: var(--amber); fill-opacity: 1; stroke: #08090f; stroke-width: 2; }
+.pv-nav { display: flex; align-items: center; gap: 0.75rem; margin: 0.6rem 0 0.2rem; }
+.pv-info { margin: 0; flex: 1; text-align: center; font-size: 0.92rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rotation-box { margin-top: 1rem; padding: 0.8rem 1rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); }
+.rotation-box h3 { margin: 0 0 0.25rem; }
+.rotation-box p { margin: 0; }
+.rotation-box.rot-confirmed { border-color: rgba(94, 224, 143, 0.55); }
+.rotation-box.rot-pending { border-color: rgba(255, 197, 107, 0.5); }
+td.warn-cell { color: var(--warn); }
+.credits { border-color: rgba(157, 140, 255, 0.4); }
+.credits h3 { margin-top: 1em; }
+.pathview .seg.compact { grid-template-columns: auto auto; max-width: none; gap: 6px; }
+.pathview .seg-opt { padding: 0.4rem 0.75rem; align-items: center; white-space: nowrap; }
+.pathview .seg-opt input { margin-top: 0; }

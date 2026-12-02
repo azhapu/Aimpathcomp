@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>omnisens - directional sensitivity calibration</title>
-  <meta name="description" content="Find your per-direction mouse sensitivity (PureVector-style) for any mouse, then send it to the omnisens USB adapter or export it.">
+  <title>Aimpath - directional sensitivity from the path you flick</title>
+  <meta name="description" content="Compare every flick with the perfect path to its target, find your per-direction mouse sensitivity for any mouse, then apply or export it. Built on omnisens.">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0e13">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%232ee6c8' stroke-width='3'/%3E%3Cpath d='M16 3v26M3 16h26' stroke='%232ee6c8' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23ffb547'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#0a0b13">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="css/style.css">
   <script type="module" src="js/app.js"></script>
 </head>
@@ -15,9 +15,9 @@
   <a class="skip-link" href="#main" id="skip-link">Skip to content</a>
 
   <header class="topbar">
-    <a class="brand" href="#/calibrate" aria-label="omnisens home">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" /><path d="M16 4v24M4 16h24" /><circle class="dot" cx="16" cy="16" r="3.5" /></svg>
-      <span>omni<b>sens</b></span>
+    <a class="brand" href="#/calibrate" aria-label="Aimpath home">
+      <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><circle class="bm-ring" cx="24" cy="40" r="12"/><path class="bm-arms" d="M24 22v7M24 51v7M6 40h7"/><path class="bm-ideal" d="M24 40L49 15"/><path class="bm-path" d="M24 40C22 27 34 15 49 15"/><circle class="bm-target" cx="50" cy="14" r="6.5"/><circle class="bm-dot" cx="24" cy="40" r="3.2"/></svg>
+      <span>Aim<b>path</b></span>
     </a>
     <nav class="mainnav" aria-label="Main">
       <a href="#/calibrate" data-route="calibrate">Calibrate</a>
@@ -32,17 +32,17 @@
   </header>
 
   <main id="main" tabindex="-1">
-    <noscript><p class="card notice">omnisens needs JavaScript (ES modules) to run.</p></noscript>
+    <noscript><p class="card notice">Aimpath needs JavaScript (ES modules) to run.</p></noscript>
 
     <!-- ============================================================ calibrate -->
     <section class="view" id="view-calibrate" data-view="calibrate" aria-labelledby="cal-h" hidden>
       <div class="hero">
-        <p class="eyebrow">Open source &middot; any mouse &middot; you see the numbers</p>
-        <h1 id="cal-h" tabindex="-1">Directional sensitivity, calibrated to <em>your</em> aim</h1>
-        <p class="lead">Flick at targets for a few minutes. omnisens measures how far your first flick over- or undershoots in each direction and turns that into 8 directional sensitivity multipliers, the same idea as Corsair's PureVector, for any mouse.</p>
+        <p class="eyebrow">Open source &middot; any mouse &middot; built on omnisens</p>
+        <h1 id="cal-h" tabindex="-1">Your path, not your clicks.</h1>
+        <p class="lead">Flick at targets for a few minutes. Aimpath draws the perfect straight path to every target and compares it with the path your mouse actually took. It measures where your first movement lands before you correct, in each direction, and turns that into 8 directional sensitivity multipliers for any mouse. Every other target vanishes as you start moving, so there is nothing to correct toward and the measurement shows your true aim.</p>
         <ol class="steps">
           <li><span class="step-n" aria-hidden="true">1</span><div><b>Set your sensitivity</b><span>So targets move exactly like in your game.</span></div></li>
-          <li><span class="step-n" aria-hidden="true">2</span><div><b>Flick for 5 to 8 minutes</b><span>Centre, target, centre. Hit each target in one motion.</span></div></li>
+          <li><span class="step-n" aria-hidden="true">2</span><div><b>Flick for 5 to 8 minutes</b><span>Centre, target, centre. When a target vanishes, finish the flick and stop.</span></div></li>
           <li><span class="step-n" aria-hidden="true">3</span><div><b>Get your 8 directional values</b><span>Send them to the adapter, copy them or export them.</span></div></li>
         </ol>
         <div class="cta-row">
@@ -220,10 +220,10 @@
 
         <div class="card explain">
           <h2>What the numbers mean</h2>
-          <p>Every flick has a fast first movement (the primary submovement) followed by small corrections. omnisens measures where that first movement ends compared with the target. If you consistently overshoot to the right and undershoot up-left, your hand treats those directions differently, and a slightly lower sensitivity to the right and a higher one up-left evens it out. That is what the multipliers do.</p>
+          <p>Every flick has a fast first movement (the primary submovement) followed by small corrections. Aimpath measures where that first movement ends compared with the perfect path to the target. On hidden-target flicks there is nothing to correct toward, so corrections cannot blend into the first movement and hide part of a miss. If you consistently overshoot to the right and undershoot up-left, your hand treats those directions differently, and a slightly lower sensitivity to the right and a higher one up-left evens it out. That is what the multipliers do.</p>
           <p>Your overall sensitivity stays the same: the multipliers keep the same geometric mean as before (1.0 for a fresh calibration). A general overshoot in every direction is a sensitivity choice, not a directional bias, so it is reported but never applied.</p>
           <p>Only patterns that pass a statistical test (and are consistent between two halves of your data) are applied, and only partially (the strength slider), so a profile cannot be built from noise. Your hand also adapts to any sensitivity within a few hundred flicks, so expect the benefit to be small and check it honestly with the blind A/B test.</p>
-          <p><a href="https://github.com/zxpeng2007/omnisens/blob/main/docs/ALGORITHM.md" target="_blank" rel="noopener">How the measurement and fit work (ALGORITHM.md)</a></p>
+          <p><a href="https://github.com/zxpeng2007/omnisens/blob/main/docs/ALGORITHM.md" target="_blank" rel="noopener">How the original omnisens measurement and fit work (ALGORITHM.md)</a>. Aimpath's additions are described in its docs/PATH.md.</p>
         </div>
       </div>
     </section>
@@ -526,18 +526,36 @@
     <!-- ============================================================ about -->
     <section class="view prose" id="view-about" data-view="about" aria-labelledby="about-h" hidden>
       <div class="page-head">
-        <h1 id="about-h" tabindex="-1">About omnisens</h1>
-        <p class="muted">Open-source directional sensitivity for any mouse. MIT licensed.</p>
+        <h1 id="about-h" tabindex="-1">About Aimpath</h1>
+        <p class="muted">Open-source directional sensitivity for any mouse, measured from the path you flick. MIT licensed.</p>
+      </div>
+      <div class="card credits">
+        <h2>Built on omnisens</h2>
+        <p>Aimpath is a fork of <a href="https://github.com/zxpeng2007/omnisens" target="_blank" rel="noopener"><b>omnisens</b></a> by zxpeng2007 (MIT licence). The flick task, the robust directional fit and its evidence gates, the USB adapter firmware, the omnisens desktop app and the Raw Accel integration are their work. The adapter and the desktop app are used unchanged and keep the omnisens name.</p>
+        <p>Aimpath adds:</p>
+        <ul>
+          <li><b>Hidden-target flicks:</b> the target vanishes as you start moving, so a correction can never blend into the first movement and hide part of a miss.</li>
+          <li><b>Comparison with the perfect path:</b> every flick is compared with the straight line to its target, in both distance and direction.</li>
+          <li><b>Grip-angle rotation:</b> a constant lean in every direction is corrected, but only once two calibrations agree.</li>
+          <li><b>A cross-check by direction:</b> visible flicks are compared with hidden-target flicks, and directions where they disagree are left alone.</li>
+          <li><b>Your path, shown:</b> a new results view, look and icon.</li>
+        </ul>
+        <h3>Inspiration</h3>
+        <ul>
+          <li>Corsair <b>PureVector</b>, the idea of a per-direction sensitivity profile calibrated by flicking (via omnisens).</li>
+          <li>Motor-control research on primary and corrective submovements: Meyer et al. (1988), Elliott et al. (2010) and Roberts et al. (2024), plus experiments that hide the target during a movement to measure aim without visual feedback.</li>
+          <li><a href="https://github.com/RawAccelOfficial/rawaccel" target="_blank" rel="noopener">Raw Accel</a>, <a href="https://github.com/jfedor2/hid-remapper" target="_blank" rel="noopener">hid-remapper</a>, Pico-PIO-USB and TinyUSB, which omnisens builds on.</li>
+        </ul>
       </div>
       <div class="card">
         <h2>What it is</h2>
-        <p>Corsair's PureVector (on the Sabre v3 Pro) calibrates your aim in Aimlabs, finds where you over- or undershoot by direction, and stores a per-direction sensitivity profile in the mouse. omnisens does the same thing for any mouse:</p>
+        <p>Corsair's PureVector (on the Sabre v3 Pro) calibrates your aim in Aimlabs, finds where you over- or undershoot by direction, and stores a per-direction sensitivity profile in the mouse. omnisens does the same thing for any mouse, and Aimpath measures it from the path you flick:</p>
         <ul>
           <li><b>This page</b> runs the calibration (a SpiderShot-style flick task), fits the profile and shows you every number.</li>
           <li><b>A small USB adapter</b> (Raspberry Pi Pico or similar, about the price of a mousepad) sits between mouse and PC and scales each movement by the gain for its direction. No drivers, no software running in the background, works in every game.</li>
           <li><b>No adapter?</b> The omnisens app applies your profile on Windows (through Raw Accel, an axis-based approximation) or Linux (the full profile); see <a href="#/pc">This PC</a>. Or export the values, or just keep the numbers.</li>
         </ul>
-        <p>One reviewer put PureVector as <q>like having a separate X and Y sensitivity but for more directions</q> (<a href="https://www.youtube.com/shorts/6OZWJPcAX6A" target="_blank" rel="noopener">DiamondLobby Reviews</a>). The same video asks whether a profile calibrated on flicks hurts tracking. omnisens answers that with a tracking-safe symmetric mode, partial correction, a statistical evidence gate, and the blind A/B test.</p>
+        <p>One reviewer put PureVector as <q>like having a separate X and Y sensitivity but for more directions</q> (<a href="https://www.youtube.com/shorts/6OZWJPcAX6A" target="_blank" rel="noopener">DiamondLobby Reviews</a>). The same video asks whether a profile calibrated on flicks hurts tracking. omnisens, and so Aimpath, answers that with a tracking-safe symmetric mode, partial correction, a statistical evidence gate, and the blind A/B test.</p>
       </div>
       <div class="card">
         <h2>How it differs from PureVector</h2>
@@ -560,18 +578,18 @@
       <div class="card notice">
         <h2>Fair play</h2>
         <p>The adapter is a separate USB device that changes your mouse input. Tournaments and leagues generally allow only approved equipment, so it is unlikely to be allowed there. It identifies itself on USB as an omnisens adapter and does not hide from anti-cheat, which may treat it like any other input-modifying device. Check the rules of each game and event before using it, including in online matchmaking. This is not legal advice. Raw Accel is a separate driver with its own rules.</p>
-        <p>omnisens is an independent project, not affiliated with or endorsed by Corsair or Aimlabs. PureVector is a trademark of Corsair.</p>
+        <p>Aimpath and omnisens are independent projects, not affiliated with or endorsed by Corsair or Aimlabs. PureVector is a trademark of Corsair.</p>
       </div>
       <div class="card">
         <h2>Privacy</h2>
         <p>Everything runs in your browser. No data leaves your computer; settings are kept in this browser's local storage and sessions are only saved when you download them.</p>
-        <p><a href="https://github.com/zxpeng2007/omnisens" target="_blank" rel="noopener">Source code on GitHub</a></p>
+        <p><a href="https://github.com/zxpeng2007/omnisens" target="_blank" rel="noopener">omnisens source code on GitHub</a></p>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    <p>omnisens &middot; MIT &middot; <a href="https://github.com/zxpeng2007/omnisens" target="_blank" rel="noopener">GitHub</a> &middot; not affiliated with Corsair or Aimlabs</p>
+    <p>Aimpath &middot; MIT &middot; built on <a href="https://github.com/zxpeng2007/omnisens" target="_blank" rel="noopener">omnisens</a> by zxpeng2007 &middot; <a href="#/about">credits</a> &middot; not affiliated with Corsair or Aimlabs</p>
   </footer>
 
   <!-- ============================================================ task screen -->
