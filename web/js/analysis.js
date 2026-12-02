@@ -23,6 +23,7 @@ export const SEGMENT_DEFAULTS = {
   maxGapMs: 30,           // no input for this long mid-flick...
   liftSpeedFrac: 0.25,    // ...right after moving faster than this share of peak speed = mouse lifted
   rampMs: 8,              // counts in an event are spread over at most this long before it
+  maxBlankLagMs: 40,      // probe trials: the target must vanish within this long of movement onset
 };
 
 export const FIT_DEFAULTS = {
@@ -37,6 +38,21 @@ export const FIT_DEFAULTS = {
   minReplication: 0.5,    // two-fold replication: b_A.b_B / max(|b_A|^2, |b_B|^2) must exceed this
   minTrials: 60,
   priorTau: 0.03,         // Gaussian prior SD for a single harmonic (K = 1)
+  source: 'auto',         // which flicks to fit: 'auto' (probes when there are enough), 'probe', 'visible', 'all'
+  crossCheckSign: 0.015,  // probe vs visible: opposite signs both beyond this (log units) = unreliable
+  crossCheckExcess: 0.04, // ...or visible bias larger than the probe bias by more than this
+};
+
+export const ROTATION_DEFAULTS = {
+  minTrials: 40,          // measured probe flicks needed before a rotation is even estimated
+  minAbsDeg: 1.5,         // smaller twists are left alone
+  maxStepDeg: 3,          // a calibration changes the rotation by at most this (own clamp, not ROTATION_LIMIT)
+  strength: 0.7,          // partial correction, as for the gains
+  minBinAgree: 0.75,      // share of direction bins whose median heading has the estimate's sign
+  bootstrap: 400,
+  ciLevel: 0.95,
+  seed: 777,
+  confirmDeg: 1,          // two sessions confirm each other when within this
 };
 
 // ---------------------------------------------------------------- trials
@@ -58,7 +74,16 @@ export const FIT_DEFAULTS = {
  */
 export function analyzeTrial(trial, opts = {}) {
   const o = { ...SEGMENT_DEFAULTS, ...opts };
-  const fail = (reason) => ({ ok: false, reason, isReturn: trial?.kind === 'return' });
+  const probe = !!trial?.probe;
+  // Failed flicks keep their direction so rejection rates can be reported per direction:
+  // a filter that rejects more flicks in some directions biases the profile there.
+  const failTheta = (() => {
+    const q = trial?.req;
+    if (!q || !(Math.hypot(q[0], q[1]) > 0)) return null;
+    const rot = trial.applied ? (trial.applied.rotationCdeg || 0) / 100 : 0;
+    return wrap360(vecAngle(q[0], q[1]) - rot);
+  })();
+  const fail = (reason) => ({ ok: false, reason, isReturn: trial?.kind === 'return', probe, theta: failTheta });
   let { t, x, y } = trial || {};
   if (!t || !x || !y || x.length !== t.length || y.length !== t.length) return fail('too-few-samples');
   // A mouse sends nothing while still, so without a sample at the click the
@@ -126,11 +151,25 @@ export function analyzeTrial(trial, opts = {}) {
     return true;
   };
   let iEnd = -1, endType = '';
-  for (let i = iDec + 1; i <= T && iEnd < 0; i++) {
-    if (va[i - 1] > 0 && va[i] <= 0 && holds(i, o.persistMs, (k) => va[k] <= 0)) { iEnd = i; endType = 'reversal'; }
-    else if (aa[i - 1] < 0 && aa[i] >= 0 && holds(i, o.persistAccelMs, (k) => aa[k] >= 0)) { iEnd = i; endType = 'reacceleration'; }
-    else if (ja[i - 1] > 0 && ja[i] <= 0 && holds(i, o.persistAccelMs, (k) => ja[k] <= 0)) { iEnd = i; endType = 'jerk'; }
-    else if (sp[i] < stopLevel && holds(i, o.persistMs, (k) => sp[k] < stopLevel)) { iEnd = i; endType = 'stop'; }
+  if (probe) {
+    // Probe trial: the target vanished at movement onset, so there is nothing to
+    // correct toward and the endpoint is simply where the hand first stops (or
+    // turns back). The re-acceleration and jerk events exist to cut off visually
+    // driven corrections that overlap the primary; here they would only cut a
+    // clean movement short. The recorder ends a probe at the first stop and holds
+    // the last position, so the end of the series also counts as a stop.
+    for (let i = iPeak + 1; i <= T && iEnd < 0; i++) {
+      if (va[i - 1] > 0 && va[i] <= 0 && holds(i, o.persistMs, (k) => va[k] <= 0)) { iEnd = i; endType = 'reversal'; }
+      else if (sp[i] < stopLevel && holds(i, o.persistMs, (k) => sp[k] < stopLevel)) { iEnd = i; endType = 'stop'; }
+    }
+    if (Number.isFinite(trial.blankMs) && trial.blankMs - iOn > o.maxBlankLagMs) return fail('late-blank');
+  } else {
+    for (let i = iDec + 1; i <= T && iEnd < 0; i++) {
+      if (va[i - 1] > 0 && va[i] <= 0 && holds(i, o.persistMs, (k) => va[k] <= 0)) { iEnd = i; endType = 'reversal'; }
+      else if (aa[i - 1] < 0 && aa[i] >= 0 && holds(i, o.persistAccelMs, (k) => aa[k] >= 0)) { iEnd = i; endType = 'reacceleration'; }
+      else if (ja[i - 1] > 0 && ja[i] <= 0 && holds(i, o.persistAccelMs, (k) => ja[k] <= 0)) { iEnd = i; endType = 'jerk'; }
+      else if (sp[i] < stopLevel && holds(i, o.persistMs, (k) => sp[k] < stopLevel)) { iEnd = i; endType = 'stop'; }
+    }
   }
   if (iEnd < 0) return fail('no-clear-end');
   const dur = iEnd - iOn;
@@ -166,9 +205,50 @@ export function analyzeTrial(trial, opts = {}) {
   const theta = wrap360(vecAngle(ex, ey) - rot);
   const appliedGain = trial.applied ? gainAt(trial.applied.gains, theta, !!trial.applied.linear) : 1;
 
+  // Ideal path vs actual path. The ideal path is the straight line from the aim
+  // at onset to the target (u); everything is measured in output counts, which
+  // are proportional to yaw/pitch, never in screen pixels (perspective would
+  // bend a straight stroke). headingDeg is the angle of the chord from onset to
+  // the primary endpoint, CCW positive: on a probe it is free of corrections, and
+  // because it spans the whole movement a curved (arc-shaped) path that lands on
+  // the line reads as 0. earlyHeadingDeg (onset to peak speed) still contains
+  // about half of any arc, so it is reported for display only. curvature is the
+  // largest sideways bulge of the path away from its own chord, / chord length.
+  // The adapter's rotation turns every movement by `rot`, so the hand's own
+  // heading error is the output heading minus that rotation.
+  const uDeg = vecAngle(ux, uy);
+  const headingDeg = wrap180(vecAngle(mx, my) - uDeg - rot);
+  const pxk = fx[iPeak] - fx[iOn], pyk = fy[iPeak] - fy[iOn];
+  const earlyHeadingDeg = Math.hypot(pxk, pyk) > 2 ? wrap180(vecAngle(pxk, pyk) - uDeg - rot) : null;
+  const chord = Math.hypot(mx, my);
+  let bulge = 0;
+  if (chord > 0) {
+    for (let i = iOn; i <= iEnd; i++) {
+      const qx = fx[i] - fx[iOn], qy = fy[i] - fy[iOn];
+      const side = (qx * my - qy * mx) / chord;   // signed distance from the chord
+      if (Math.abs(side) > Math.abs(bulge)) bulge = side;
+    }
+  }
+
+  // Missed clicks: a click away from the target marks where the player believed
+  // the flick had arrived. Its along-axis position (from onset, / required
+  // distance) is an independent endpoint readout, used only as a cross-check.
+  let firstMissRatio = null;
+  const firstClick = Array.isArray(trial.clickLog) ? trial.clickLog[0] : null;
+  if (firstClick && !firstClick.hit && firstClick.t > iOn) {
+    const k = Math.min(T, Math.floor(firstClick.t));
+    firstMissRatio = ((fx[k] - fx[iOn]) * ux + (fy[k] - fy[iOn]) * uy) / eLen;
+  }
+
   return {
     ok: true,
     isReturn: trial.kind === 'return',
+    probe,
+    headingDeg,         // chord angle error at the primary endpoint, deg CCW, hand space (applied rotation removed)
+    earlyHeadingDeg,    // onset-to-peak-speed chord angle error (diagnostic: includes curvature)
+    curvature: chord > 0 ? bulge / chord : 0,
+    firstMissRatio,
+    blankLagMs: probe && Number.isFinite(trial.blankMs) ? trial.blankMs - iOn : null,
     theta,              // hand movement direction, degrees CCW from right
     dist: eLen,         // output counts required
     ratio,              // primary-submovement extent / required (1 = perfect)
@@ -232,6 +312,7 @@ function deriv(p) {
 }
 
 const wrap360 = (a) => ((a % 360) + 360) % 360;
+const wrap180 = (a) => wrap360(a + 180) - 180;
 
 // ---------------------------------------------------------------- fitting
 
@@ -249,14 +330,27 @@ const fitCache = new WeakMap();
 export function fitProfile(results, opts = {}, current = null) {
   const o = { ...FIT_DEFAULTS, ...opts };
   const all = results.filter(Boolean);
-  const ok = all.filter((r) => r.ok);
+  const okAll = all.filter((r) => r.ok);
+  // Probe flicks (target hidden at onset) cannot contain a correction, so when
+  // there are enough of them the profile is fitted from them alone and the
+  // visible flicks only cross-check it, direction by direction.
+  const probes = okAll.filter((r) => r.probe);
+  const visible = okAll.filter((r) => !r.probe);
+  let source = o.source;
+  if (source === 'auto') source = probes.length >= o.minTrials ? 'probe' : 'all';
+  const ok = source === 'probe' ? probes : source === 'visible' ? visible : okAll;
+  const pool = source === 'probe' ? all.filter((r) => r.probe) : source === 'visible' ? all.filter((r) => !r.probe) : all;
   const out = {
     ok: false,
+    source,
+    probeTrials: probes.length,
     trials: ok.length,
-    rejected: rejectionSummary(all),
-    rejectedFrac: all.length ? (all.length - ok.length) / all.length : 0,
+    rejected: rejectionSummary(pool),
+    rejectedFrac: pool.length ? (pool.length - ok.length) / pool.length : 0,
     warnings: [],
   };
+  out.diagnostics = pathDiagnostics(all);
+  out.rotation = fitRotation(okAll, {}, curRotationDeg(okAll));
   if (ok.length < o.minTrials) {
     out.error = `Need at least ${o.minTrials} usable flicks, have ${ok.length}. Run more rounds.`;
     return out;
@@ -274,7 +368,7 @@ export function fitProfile(results, opts = {}, current = null) {
   // strength / resolution / force changes in the UI are instant.
   let cache = fitCache.get(results);
   if (!cache) { cache = new Map(); fitCache.set(results, cache); }
-  const key = `${o.symmetric ? 's' : 'f'}|${o.bootstrap}|${o.seed}|${o.alpha}|${o.priorTau}`;
+  const key = `${source}|${o.symmetric ? 's' : 'f'}|${o.bootstrap}|${o.seed}|${o.alpha}|${o.priorTau}`;
   let fits = cache.get(key);
   if (!fits) {
     const sets = o.symmetric ? HARMONIC_SETS.symmetric : HARMONIC_SETS.full;
@@ -286,10 +380,31 @@ export function fitProfile(results, opts = {}, current = null) {
       const idx = stratifiedResample(data, rng);
       boots.push(selectModel(subset(data, idx), sets, o));
     }
-    fits = { main, boots };
+    // Cross-check: the visible flicks, fitted the same way, should show the same
+    // directional pattern, smaller (corrections compress it) but with the same
+    // sign. Where they clearly disagree the measurement is not trustworthy for
+    // this player in that direction, so that direction is left uncorrected.
+    let visMain = null;
+    if (source === 'probe' && visible.length >= o.minTrials) visMain = selectModel(prepare(visible), sets, o);
+    fits = { main, boots, visMain };
     cache.set(key, fits);
   }
-  const { main, boots } = fits;
+  const { main, boots, visMain } = fits;
+  const dirs8 = Array.from({ length: 8 }, (_, k) => k * 45);
+  const flagged8 = dirs8.map(() => false);
+  out.crossCheck = { available: !!visMain };
+  if (visMain) {
+    const p8 = dirs8.map((d) => curveValue(main, d, false)), v8 = dirs8.map((d) => curveValue(visMain, d, false));
+    dirs8.forEach((_, k) => {
+      const p = p8[k], v = v8[k];
+      flagged8[k] = (p * v < 0 && Math.abs(p) > o.crossCheckSign && Math.abs(v) > o.crossCheckSign)
+        || Math.abs(v) - Math.abs(p) > o.crossCheckExcess;
+    });
+    out.crossCheck.probe8 = p8.map((v) => 100 * (Math.exp(v) - 1));
+    out.crossCheck.visible8 = v8.map((v) => 100 * (Math.exp(v) - 1));
+  }
+  out.crossCheck.flagged8 = flagged8;
+  const masked = (d) => flagged8.some((f, k) => f && angDist(d, dirs8[k]) <= 22.5);
 
   const passed = main.harmonics.length > 0 && main.p < o.alpha && main.reliability > o.minReplication;
   const apply = passed || o.force;
@@ -314,13 +429,12 @@ export function fitProfile(results, opts = {}, current = null) {
     if (!doApply || !fit.harmonics.length) return dirs.map(baseAt);
     // Only the change is limited, never the base: it averages zero in log
     // space (overall sensitivity stays the base's) and is capped per direction.
-    const delta = dirs.map((d) => -o.strength * curveValue(fit, d, true));
+    const delta = dirs.map((d) => (masked(d) ? 0 : -o.strength * curveValue(fit, d, true)));
     const shift = centringShift(delta, o.maxLogGain);
     return dirs.map((d, k) => baseAt(d) * Math.exp(clampAbs(delta[k] + shift, o.maxLogGain)));
   };
 
   const dirs = Array.from({ length: o.nPoints }, (_, k) => (k * 360) / o.nPoints);
-  const dirs8 = Array.from({ length: 8 }, (_, k) => k * 45);
   out.nPoints = o.nPoints;
   out.directions = dirs;
   out.gains = gainsFor(main, dirs);
@@ -365,6 +479,12 @@ export function fitProfile(results, opts = {}, current = null) {
   out.bins8.forEach((b) => {
     if (b.n < 12) out.warnings.push(`Only ${b.n} usable flicks near ${b.theta}°.`);
   });
+  if (flagged8.some(Boolean)) {
+    out.warnings.push(`Hidden-target and visible flicks disagree near ${dirs8.filter((_, k) => flagged8[k]).map((d) => `${d}°`).join(', ')}, so ${flagged8.filter(Boolean).length > 1 ? 'those directions are' : 'that direction is'} left uncorrected.`);
+  }
+  if (source !== 'probe' && probes.length) {
+    out.warnings.push(`Only ${probes.length} hidden-target flicks could be measured (needs ${o.minTrials}), so visible flicks were used. Their corrections can hide part of an undershoot.`);
+  }
   const maxWidth = Math.max(...out.ci8.map(([lo, hi]) => (lo === null ? 0 : hi - lo)));
   if (apply && maxWidth > 0.08) out.warnings.push(`Some values are still uncertain (90% range up to ${(maxWidth * 100).toFixed(0)}%). More rounds will tighten them.`);
   return out;
@@ -869,6 +989,139 @@ function lnGamma(z) {
   for (let i = 1; i < 9; i++) s += C[i] / (z + i);
   const t = z + 7.5;
   return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(s);
+}
+
+// ---------------------------------------------------------------- ideal path
+
+const bin8 = (theta) => Math.floor(wrap360(theta + 22.5) / 45) % 8;
+
+/** Rotation of the profile that was active while recording (deg), if most flicks share one. */
+function curRotationDeg(ok) {
+  const withProfile = ok.filter((r) => r.appliedProfile);
+  return withProfile.length * 2 > ok.length ? (withProfile[0].appliedProfile.rotationCdeg || 0) / 100 : 0;
+}
+
+/** Mean of per-direction medians: uneven sampling across directions cannot tilt it. */
+function binnedEstimate(bins) {
+  const meds = bins.filter((b) => b.length >= 3).map((b) => median(b));
+  return meds.length >= 4 ? mean(meds) : NaN;
+}
+
+/**
+ * The ideal-path comparison, reduced to what the output stage can change.
+ *
+ * Every probe flick gives the angle between the straight line to the target and
+ * the chord to where the hand first stopped (headingDeg, hand space). A gain
+ * table only scales movement, so a heading error that differs by direction
+ * cannot be corrected; only its average can, by one global rotation (a mouse or
+ * grip that is a little twisted). The average is the mean of the per-direction
+ * medians, so opposite errors cancel and arc-shaped paths, which end on the
+ * line, contribute nothing. The rest is reported per direction for display.
+ *
+ * Gate (all required): bootstrap CI of the residual twist excludes 0, it is at
+ * least minAbsDeg, both halves of the data agree in sign, and most directions
+ * agree in sign. The change is partial (strength) and capped at maxStepDeg.
+ * Visuomotor rotation adapts quickly, so the result is applied between
+ * sessions only, once two sessions agree (rotationConfirmed).
+ */
+export function fitRotation(results, opts = {}, baseDeg = 0) {
+  const o = { ...ROTATION_DEFAULTS, ...opts };
+  const rs = results.filter((r) => r && r.ok && r.probe && Number.isFinite(r.headingDeg));
+  const out = { available: false, n: rs.length, baseDeg, passed: false, suggestedDeg: baseDeg, changeDeg: 0 };
+  if (rs.length < o.minTrials) {
+    out.reason = `Needs ${o.minTrials} measured hidden-target flicks, has ${rs.length}.`;
+    return out;
+  }
+  const bins = Array.from({ length: 8 }, () => []);
+  for (const r of rs) bins[bin8(r.theta)].push(r.headingDeg);
+  const hand = binnedEstimate(bins);
+  if (!Number.isFinite(hand)) {
+    out.reason = 'Hidden-target flicks do not cover enough directions yet.';
+    return out;
+  }
+  // Residual twist of the output: the hand's own twist plus the rotation already applied.
+  const residual = hand + baseDeg;
+  const rng = mulberry32(o.seed);
+  const boots = [];
+  for (let b = 0; b < o.bootstrap; b++) {
+    const rb = bins.map((v) => v.map(() => v[Math.floor(rng() * v.length)]));
+    const e = binnedEstimate(rb);
+    if (Number.isFinite(e)) boots.push(e + baseDeg);
+  }
+  const tail = (1 - o.ciLevel) / 2;
+  const ci = [quantile(boots, tail), quantile(boots, 1 - tail)];
+  const halves = [0, 1].map((h) => binnedEstimate(bins.map((v) => v.filter((_, i) => i % 2 === h))) + baseDeg);
+  const medians8 = bins.map((v) => (v.length >= 3 ? median(v) : null));
+  const used = medians8.filter((m) => m !== null);
+  const agree = used.filter((m) => Math.sign(m + baseDeg) === Math.sign(residual)).length;
+  const gates = {
+    ciExcludesZero: ci[0] > 0 || ci[1] < 0,
+    bigEnough: Math.abs(residual) >= o.minAbsDeg,
+    halvesAgree: halves.every((h) => Number.isFinite(h) && Math.sign(h) === Math.sign(residual)),
+    directionsAgree: agree >= o.minBinAgree * used.length,
+  };
+  const passed = Object.values(gates).every(Boolean);
+  const want = -o.strength * residual;
+  const change = passed ? Math.max(-o.maxStepDeg, Math.min(o.maxStepDeg, want)) : 0;
+  return Object.assign(out, {
+    available: true,
+    handDeg: hand,          // the hand's own twist (CCW positive)
+    residualDeg: residual,  // what the output still shows with the current rotation
+    ci,
+    halves,
+    gates,
+    passed,
+    capped: passed && Math.abs(want) > o.maxStepDeg,
+    changeDeg: change,
+    suggestedDeg: baseDeg + change,
+    // What a rotation cannot fix: each direction's own heading error around the average.
+    perDirection8: medians8.map((m) => (m === null ? null : m - hand)),
+    directionsAgree: `${agree}/${used.length}`,
+  });
+}
+
+/** Two sessions confirm a rotation when both pass and suggest nearly the same total. */
+export function rotationConfirmed(rot, previous, confirmDeg = ROTATION_DEFAULTS.confirmDeg) {
+  return !!(rot?.passed && previous?.passed
+    && Math.sign(rot.changeDeg) === Math.sign(previous.changeDeg)
+    && Math.abs(rot.suggestedDeg - previous.suggestedDeg) <= confirmDeg);
+}
+
+/**
+ * Per-direction path diagnostics for the results screen (display only, never fitted):
+ * rejection rate, how often a visible flick's correction merged into it, median
+ * early heading and curvature, and the along-axis position at the first missed click.
+ */
+export function pathDiagnostics(results) {
+  const rows = Array.from({ length: 8 }, (_, k) => ({ theta: k * 45, n: 0, rejected: 0, visible: 0, merged: 0, probes: 0, early: [], curvature: [], miss: [], heading: [] }));
+  for (const r of results) {
+    if (!r || !Number.isFinite(r.theta)) continue;
+    const row = rows[bin8(r.theta)];
+    row.n++;
+    if (!r.ok) { row.rejected++; continue; }
+    if (r.probe) {
+      row.probes++;
+      if (Number.isFinite(r.headingDeg)) row.heading.push(r.headingDeg);
+    } else {
+      row.visible++;
+      if (r.endType === 'jerk' || r.endType === 'reacceleration') row.merged++;
+      if (Number.isFinite(r.firstMissRatio)) row.miss.push(r.firstMissRatio);
+    }
+    if (Number.isFinite(r.earlyHeadingDeg)) row.early.push(r.earlyHeadingDeg);
+    if (Number.isFinite(r.curvature)) row.curvature.push(r.curvature);
+  }
+  return rows.map((row) => ({
+    theta: row.theta,
+    n: row.n,
+    rejectRate: row.n ? row.rejected / row.n : null,
+    mergeRate: row.visible ? row.merged / row.visible : null,
+    probes: row.probes,
+    headingDeg: row.heading.length ? median(row.heading) : null,
+    earlyHeadingDeg: row.early.length ? median(row.early) : null,
+    curvature: row.curvature.length ? median(row.curvature) : null,
+    missRatio: row.miss.length >= 3 ? median(row.miss) : null,
+    missN: row.miss.length,
+  }));
 }
 
 // ---------------------------------------------------------------- helpers
