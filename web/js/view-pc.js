@@ -223,7 +223,7 @@ function renderEngineSetup(info) {
 
 function resultCfg() {
   if (!ctx.fit || !ctx.fit.ok || ctx.fit.error) return null;
-  return profileFromFit(ctx.fit, ctx.session, ctx.devConfig);
+  return profileFromFit(ctx.fit, ctx.session, ctx.devConfig, new Date(), ctx.rotationToApply());
 }
 
 function currentCfg() {

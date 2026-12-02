@@ -10,6 +10,12 @@ import { MovementCapture } from './capture.js';
 const D2R = Math.PI / 180;
 const START_RADIUS = 1.5;   // deg, the first centre target of a round
 const NEAR_Z = 0.08;
+// Probe trials (target hidden at movement onset, see analysis.js):
+const BLANK_FRAC = 0.02;    // hide once the hand has covered 2% of the distance (well inside the ~100 ms visual loop)
+const BLANK_MIN = 2;        // ...and at least this many counts, so sensor noise does not trigger it
+const STOP_MS = 80;         // a probe ends when the hand has been (nearly) still this long
+const STOP_SPEED_FRAC = 0.08;  // "nearly still": below this share of the flick's peak speed
+const SPEED_WINDOW_MS = 16;
 
 export const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -82,6 +88,8 @@ export class AimTask {
     this.modes = new Set();
     this.applied = null;
     this.transform = null;
+    this.blanked = false;          // probe trial: target and scenery hidden
+    this.live = null;              // probe trial: live speed tracking for the first stop
     this.expectUnlock = false;
     this.totalTargets = rounds.reduce((s, r) => s + r.targets.length, 0);
 
@@ -152,13 +160,46 @@ export class AimTask {
     tr.t.push(r2(t));
     tr.x.push(a.x);
     tr.y.push(a.y);
+    if (tr.probe) this.trackProbe(tr, a, t);
+  }
+
+  /**
+   * Probe trial: hide the target as soon as the flick starts, then watch for the
+   * first stop. Runs on raw counts in the input handler (causal, no filter), so
+   * the target vanishes within a few milliseconds of the movement crossing the
+   * threshold; blankMs is logged and analysis rejects late blanks.
+   */
+  trackProbe(tr, a, t) {
+    const L = this.live;
+    const reqLen = Math.hypot(tr.req[0], tr.req[1]);
+    const disp = Math.hypot(a.x, a.y);
+    if (!this.blanked && disp >= Math.max(BLANK_MIN, BLANK_FRAC * reqLen)) {
+      this.blanked = true;
+      tr.blankMs = r2(t);
+    }
+    L.win.push([t, a.x, a.y]);
+    while (L.win.length > 2 && L.win[1][0] <= t - SPEED_WINDOW_MS) L.win.shift();
+    const [t0, x0, y0] = L.win[0];
+    const speed = t > t0 ? Math.hypot(a.x - x0, a.y - y0) / (t - t0) : 0;
+    if (speed > L.peak) L.peak = speed;
+    L.reached = L.reached || disp >= 0.25 * reqLen;
+    if (L.reached && speed < STOP_SPEED_FRAC * L.peak) L.lowSince ??= t;
+    else L.lowSince = null;
   }
 
   onButton(button, ts) {
     if (this.state !== 'running' || button !== 0 || !this.target) return;
-    if (this.trial) this.trial.clicks++;
     const t = this.target;
-    if (angleBetween(this.cam.yaw, this.cam.pitch, t.yaw, t.pitch) <= t.radiusDeg) {
+    const onTarget = angleBetween(this.cam.yaw, this.cam.pitch, t.yaw, t.pitch) <= t.radiusDeg;
+    if (this.trial) {
+      this.trial.clicks++;
+      // Every click with its time: a missed click marks where the player believed the flick
+      // had arrived, an independent endpoint readout (analysis.js firstMissRatio).
+      this.trial.clickLog.push({ t: r2(Math.max(0, ts - this.spawnTs)), hit: onTarget && !this.trial.probe });
+    }
+    // A probe's target is hidden: clicks are logged but cannot hit it. The trial ends at the first stop.
+    if (this.trial?.probe) return;
+    if (onTarget) {
       this.flash = { yaw: t.yaw, pitch: t.pitch, radiusDeg: t.radiusDeg, start: performance.now(), kind: t.kind };
       this.finishTrial(true, ts);
       this.advance(ts);
@@ -169,6 +210,18 @@ export class AimTask {
     if (this.canvas.clientWidth !== this.cssW || this.canvas.clientHeight !== this.cssH) this.resize();
     if (this.state === 'running' && this.trial) {
       const now = performance.now();
+      const L = this.live, tr = this.trial;
+      if (tr.probe && this.blanked && L.reached) {
+        // A mouse sends nothing while still, so "no input for STOP_MS" is a stop too.
+        const rel = now - this.spawnTs;
+        if (rel - this.acc.lastT >= STOP_MS || (L.lowSince !== null && rel - L.lowSince >= STOP_MS)) {
+          tr.probeStopped = true;
+          this.finishTrial(false, now);
+          this.advance(now);
+          this.draw();
+          return;
+        }
+      }
       if (now - this.spawnTs > this.timeoutMs) {
         this.finishTrial(false, now);
         this.advance(now);
@@ -193,7 +246,7 @@ export class AimTask {
     const a = spec.theta * D2R;
     this.target = {
       kind: 'out', yaw: spec.ampDeg * Math.cos(a), pitch: spec.ampDeg * Math.sin(a),
-      radiusDeg: spec.radiusDeg, theta: spec.theta, ampDeg: spec.ampDeg,
+      radiusDeg: spec.radiusDeg, theta: spec.theta, ampDeg: spec.ampDeg, probe: !!spec.probe,
     };
     this.startTrial('out', ts, spec.theta, spec.ampDeg);
   }
@@ -209,8 +262,11 @@ export class AimTask {
     const req = requiredCounts(this.cam, t.yaw, t.pitch, this.dpc);
     this.spawnTs = ts;
     this.acc = { x: 0, y: 0, lastT: 0 };
+    this.blanked = false;
+    this.live = { win: [[0, 0, 0]], peak: 0, lowSince: null, reached: false };
     this.trial = {
       kind,
+      probe: !!t.probe,
       round: this.round.index,
       warmup: !!this.round.warmup,
       index: this.targetPos,
@@ -219,7 +275,8 @@ export class AimTask {
       radiusDeg: r3(t.radiusDeg),
       req: [r3(req[0]), r3(req[1])],
       t: [0], x: [0], y: [0],
-      hit: false, hitMs: null, clicks: 0, timeout: false,
+      hit: false, hitMs: null, clicks: 0, clickLog: [], timeout: false,
+      blankMs: null, probeStopped: false,
       applied: this.applied,
       degPerCount: this.dpc,
     };
@@ -229,7 +286,7 @@ export class AimTask {
     const tr = this.trial;
     if (!tr) return;
     tr.hit = hit;
-    tr.timeout = !hit;
+    tr.timeout = !hit && !tr.probeStopped;
     tr.hitMs = hit ? r2(Math.max(0, ts - this.spawnTs)) : null;
     // A mouse sends nothing while still, so close the series with the position
     // held until the click or timeout; otherwise a flick that lands on target
@@ -239,6 +296,8 @@ export class AimTask {
     if (tr.endMs > tr.t[last]) { tr.t.push(tr.endMs); tr.x.push(tr.x[last]); tr.y.push(tr.y[last]); }
     this.trials.push(tr);
     this.trial = null;
+    this.blanked = false;
+    this.live = null;
   }
 
   endRound() {
@@ -257,10 +316,13 @@ export class AimTask {
 
   /** Outward-flick stats for a set of trials (default: one round). */
   statsFor(filter) {
-    const outs = this.trials.filter((t) => t.kind === 'out' && filter(t));
+    const all = this.trials.filter((t) => t.kind === 'out' && filter(t));
+    // Probe flicks have no visible target to hit, so hit statistics use the visible ones.
+    const outs = all.filter((t) => !t.probe);
+    const probes = all.length - outs.length;
     const hits = outs.filter((t) => t.hit).length;
     const shots = outs.reduce((s, t) => s + t.clicks, 0);
-    return { flicks: outs.length, hits, timeouts: outs.length - hits, shots, hitRate: outs.length ? hits / outs.length : 0, accuracy: shots ? hits / shots : 0 };
+    return { flicks: all.length, probes, hits, timeouts: outs.length - hits, shots, hitRate: outs.length ? hits / outs.length : 0, accuracy: shots ? hits / shots : 0 };
   }
 
   updateHud() {
@@ -285,6 +347,11 @@ export class AimTask {
     const f = W / 2 / Math.tan((this.hFov / 2) * D2R);
     ctx.fillStyle = '#0a0d12';
     ctx.fillRect(0, 0, W, H);
+    if (this.blanked) {
+      // Probe: no target and no grid (the grid would show how far the view has turned).
+      this.drawCrosshair(ctx, W, H);
+      return;
+    }
 
     // Reference grid every 10 degrees so motion and orientation stay visible.
     ctx.lineWidth = 1;
@@ -324,7 +391,10 @@ export class AimTask {
       }
     }
 
-    // Crosshair.
+    this.drawCrosshair(ctx, W, H);
+  }
+
+  drawCrosshair(ctx, W, H) {
     const cx = W / 2, cy = H / 2;
     ctx.lineCap = 'butt';
     for (const [w, col] of [[4, 'rgba(0,0,0,0.75)'], [2, '#ffffff']]) {

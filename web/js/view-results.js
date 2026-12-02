@@ -7,18 +7,31 @@ import { polarChart, legend } from './plot.js';
 import { $, $$, h, toast, attempt, download, copyWithToast, fmt, debounce, dateStamp } from './ui.js';
 import { loadFile } from './view-calibrate.js';
 import { isDesktop } from './desktop.js';
+import { normalisedPath, pathSvg, diagnosticRows } from './path-view.js';
 
 let ctx;
 let sent = false;
+const pv = { kind: 'probe', dir: 'all', index: 0 };
 
 export function init(c) {
   ctx = c;
   ctx.on('fit', () => { if (ctx.route === 'results') render(); });
-  ctx.on('session', () => { sent = false; });
+  ctx.on('session', () => {
+    sent = false;
+    pv.index = 0;
+  });
   ctx.on('device', () => { if (ctx.route === 'results' && ctx.fit) renderActions(); });
   ctx.on('desktop', () => { if (ctx.route === 'results' && ctx.fit) renderActions(); });
 
   $('#res-load').addEventListener('change', (e) => loadFile(e.target));
+
+  const dirSel = $('#pv-dir');
+  dirSel.replaceChildren(h('option', { value: 'all' }, 'All directions'), ...DIR8.map((name, k) => h('option', { value: String(k) }, name)));
+  dirSel.addEventListener('change', () => { pv.dir = dirSel.value; pv.index = 0; renderPath(); });
+  for (const r of $$('input[name="pv-kind"]')) r.addEventListener('change', () => { pv.kind = r.value; pv.index = 0; renderPath(); });
+  $('#pv-prev').addEventListener('click', () => { pv.index--; renderPath(); });
+  $('#pv-next').addEventListener('click', () => { pv.index++; renderPath(); });
+  $('#c-rotation').addEventListener('change', (e) => { ctx.applyRotation = e.target.checked; renderActions(); });
   $('#res-demo').addEventListener('click', () => attempt('Loading the example', () => ctx.loadSample()));
 
   const strength = $('#c-strength');
@@ -77,7 +90,7 @@ export function show() {
 }
 
 function profile() {
-  return profileFromFit(ctx.fit, ctx.session, ctx.devConfig);
+  return profileFromFit(ctx.fit, ctx.session, ctx.devConfig, new Date(), ctx.rotationToApply());
 }
 
 function slowRefit() {
@@ -118,6 +131,7 @@ function render() {
     return;
   }
   renderVerdict(nf, s);
+  renderPath();
   // Without a usable fit there are no values to show; keep the verdict and the session download.
   const usable = !nf.error;
   for (const sel of ['.headline', '.controls', '.charts']) $(`#res-body ${sel}`).hidden = !usable;
@@ -272,6 +286,81 @@ function renderCharts(nf, s) {
     { cls: 'k-current', kind: 'dash', label: 'Current' },
     { cls: 'k-ci', label: '90% range' },
   ]);
+}
+
+/** The flicks shown in the path view: outward flicks of the chosen kind and direction. */
+function pathFlicks() {
+  const trials = ctx.trials || [], results = ctx.results || [];
+  const out = [];
+  trials.forEach((t, i) => {
+    if (t.kind !== 'out' || !!t.probe !== (pv.kind === 'probe')) return;
+    const r = results[i];
+    if (pv.dir !== 'all') {
+      const theta = r?.theta ?? t.thetaPlanned;
+      if (!Number.isFinite(theta)) return;
+      const d = Math.abs(((((theta - Number(pv.dir) * 45) % 360) + 540) % 360) - 180);
+      if (d > 22.5) return;
+    }
+    const p = normalisedPath(t, r);
+    if (p) out.push({ trial: t, result: r, path: p });
+  });
+  return out;
+}
+
+function renderPath() {
+  const nf = ctx.fit, s = ctx.session;
+  if (!nf || !s) return;
+  const hasProbes = (ctx.trials || []).some((t) => t.probe);
+  $('#res-path').querySelector('input[value="probe"]').disabled = !hasProbes;
+  if (!hasProbes && pv.kind === 'probe') {
+    pv.kind = 'visible';
+    for (const r of $$('input[name="pv-kind"]')) r.checked = r.value === 'visible';
+  }
+  const flicks = pathFlicks();
+  const chart = $('#pv-chart'), info = $('#pv-info');
+  if (!flicks.length) {
+    chart.innerHTML = '';
+    info.textContent = 'No flicks of this kind in this direction.';
+  } else {
+    pv.index = ((pv.index % flicks.length) + flicks.length) % flicks.length;
+    const sel = flicks[pv.index];
+    chart.innerHTML = pathSvg(flicks.map((f) => f.path).slice(0, 120).concat(pv.index >= 120 ? [sel.path] : []), sel.path);
+    const r = sel.result;
+    const where = r?.ok
+      ? `first movement ended at ${(r.ratio * 100).toFixed(0)}% of the distance, ${Math.abs(r.headingDeg).toFixed(1)}° ${r.headingDeg >= 0 ? 'left' : 'right'} of the line`
+      : `not measured (${reasonLabel(r?.reason || 'analysis-error')})`;
+    info.textContent = `Flick ${pv.index + 1} of ${flicks.length} · ${arrow(r?.theta ?? sel.trial.thetaPlanned ?? 0)} ${where}`;
+  }
+
+  // Grip angle: one global rotation, applied only when two calibrations agree (app.js refit).
+  const rotationState = ctx.rotationState || { state: 'unavailable', canApply: false, title: 'Grip angle', text: '' };
+  const box = $('#pv-rotation');
+  box.replaceChildren(h('h3', {}, rotationState.title), h('p', { class: 'muted small' }, rotationState.text));
+  box.className = `rotation-box rot-${rotationState.state}`;
+  $('#w-rotation').hidden = !rotationState.canApply;
+  $('#c-rotation').checked = rotationState.canApply && ctx.applyRotation !== false;
+
+  const rows = diagnosticRows(nf);
+  const pct = (v) => (v === null || v === undefined ? '-' : `${Math.round(v * 100)}%`);
+  const deg = (v) => (v === null || v === undefined ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(1)}°`);
+  $('#pv-table').replaceChildren(
+    h('thead', {}, h('tr', {},
+      h('th', { scope: 'col' }, 'Direction'),
+      h('th', { scope: 'col', title: 'Heading of your first movement around your average lean; + = counter-clockwise' }, 'Heading (your hand)'),
+      h('th', { scope: 'col', title: 'Largest sideways bulge of the path, as a share of its length' }, 'Curve'),
+      h('th', { scope: 'col', title: 'Visible flicks whose correction started before the first movement ended' }, 'Merged corrections'),
+      h('th', { scope: 'col' }, 'Not usable'),
+      h('th', { scope: 'col', title: 'Where your first missed click was, along the line (visible flicks)' }, 'Missed click at'),
+      h('th', { scope: 'col', title: 'Hidden-target and visible flicks show the same pattern here' }, 'Cross-check'))),
+    h('tbody', {}, ...rows.map((row) => h('tr', {},
+      h('th', { scope: 'row' }, h('span', { class: 'dir-arrow', 'aria-hidden': 'true' }, arrow(row.theta)), row.name),
+      h('td', {}, deg(row.headingDeg)),
+      h('td', {}, row.curvature === null ? '-' : `${Math.round(Math.abs(row.curvature) * 100)}%`),
+      h('td', {}, pct(row.mergeRate)),
+      h('td', {}, pct(row.rejectRate)),
+      h('td', {}, pct(row.missRatio)),
+      h('td', { class: row.crossCheck === 'disagree' ? 'warn-cell' : '' },
+        row.crossCheck === null ? '-' : row.crossCheck === 'agree' ? 'agrees' : 'disagrees, not corrected')))));
 }
 
 function sampleGains(gains, fn) {

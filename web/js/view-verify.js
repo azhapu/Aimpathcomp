@@ -29,7 +29,7 @@ export function show() {
 }
 
 function resultCfg() {
-  return ctx.fit && ctx.fit.ok && !ctx.fit.error ? profileFromFit(ctx.fit, ctx.session, ctx.devConfig) : null;
+  return ctx.fit && ctx.fit.ok && !ctx.fit.error ? profileFromFit(ctx.fit, ctx.session, ctx.devConfig, new Date(), ctx.rotationToApply()) : null;
 }
 
 function testProfile() {

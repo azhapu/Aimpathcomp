@@ -285,6 +285,7 @@ function start() {
         h('ul', { class: 'task-steps' },
           h('li', {}, 'Shoot the orange centre target to start.'),
           h('li', {}, 'Flick to each teal target in one fast motion, correct, click.'),
+          h('li', {}, 'Every other target vanishes as soon as you start moving. Finish the flick to where it was and stop. Don\u2019t search for it: the next target appears by itself.'),
           h('li', {}, 'Then flick back to the centre. Repeat. Esc pauses.')),
         adapterLine,
         pcLine,
@@ -303,7 +304,7 @@ function start() {
       return {
         title: info.round.warmup ? 'Warm-up done' : `Round ${info.round.index} of ${rounds} done`,
         body: [
-          `This round: ${r.flicks} flicks, ${fmt.rate(r.hitRate)} hit, ${fmt.rate(r.accuracy)} click accuracy.`,
+          `This round: ${r.flicks} flicks (${r.probes} with a hidden target), ${fmt.rate(r.hitRate)} of the visible ones hit, ${fmt.rate(r.accuracy)} click accuracy.`,
           stats(task),
           `${left} round${left === 1 ? '' : 's'} left. Take a short break if you like.`,
         ],

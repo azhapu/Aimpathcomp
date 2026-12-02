@@ -1,0 +1,82 @@
+// The probe trial in the real AimTask, driven headlessly: the target must vanish
+// as soon as the flick starts, the trial must end at the first stop, and the
+// recording must analyse as a probe.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// Minimal browser stand-ins: AimTask only draws to a 2D context and listens for events.
+let now = 0;
+const noop = () => {};
+const ctx2d = new Proxy({}, { get: (_, k) => (k === 'setTransform' ? noop : typeof k === 'string' ? noop : undefined), set: () => true });
+globalThis.window = { addEventListener: noop, removeEventListener: noop, devicePixelRatio: 1 };
+globalThis.document = { addEventListener: noop, removeEventListener: noop, pointerLockElement: null, exitPointerLock: noop };
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = noop;
+performance.now = () => now;
+
+const { AimTask, requiredCounts } = await import('../js/aim-task.js');
+const { analyzeTrial } = await import('../js/analysis.js');
+
+const DPC = 0.022;
+const canvas = { clientWidth: 1280, clientHeight: 720, width: 0, height: 0, getContext: () => ctx2d, addEventListener: noop, removeEventListener: noop };
+const mj = (tau) => (tau <= 0 ? 0 : tau >= 1 ? 1 : tau ** 3 * (10 - 15 * tau + 6 * tau * tau));
+
+function runFlick(probe, ratio) {
+  now = 1000;
+  const task = new AimTask({
+    canvas, degPerCount: DPC, timeoutMs: 3000,
+    rounds: [{ index: 1, targets: [{ theta: 30, ampDeg: 16, radiusDeg: 16 / 14, probe }] }],
+  });
+  task.state = 'running';
+  task.target = { kind: 'centre', yaw: 0, pitch: 0, radiusDeg: 1.5 };
+  task.onButton(0, now);                       // hit the centre: the peripheral target spawns
+  assert.equal(task.target.kind, 'out');
+  assert.equal(task.trial.probe, probe);
+  const req = requiredCounts(task.cam, task.target.yaw, task.target.pitch, DPC);
+  const spawn = now, rt = 200, dur = 260;
+  let sentX = 0, sentY = 0, blankedAt = null;
+  for (let ms = 1; ms <= rt + dur + 200; ms++) {
+    now = spawn + ms;
+    const p = mj((ms - rt) / dur) * ratio;
+    const dx = Math.round(req[0] * p) - sentX, dy = Math.round(req[1] * p) - sentY;
+    if (dx || dy) { task.onMove(dx, dy, now); sentX += dx; sentY += dy; }
+    if (task.blanked && blankedAt === null) blankedAt = ms;
+    if (ms % 4 === 0) task.tick(now);           // a 250 Hz display
+    if (!task.trial) break;
+  }
+  const tr = task.trials[task.trials.length - 1];
+  task.destroy();
+  return { tr, blankedAt, rt, task };
+}
+
+test('a probe hides the target right after the flick starts and ends at the first stop', () => {
+  const { tr, blankedAt, rt } = runFlick(true, 0.9);
+  assert.ok(blankedAt !== null && blankedAt - rt < 60, `blanked ${blankedAt - rt} ms after onset`);
+  assert.ok(tr.probe && tr.probeStopped && !tr.timeout, JSON.stringify({ probeStopped: tr.probeStopped, timeout: tr.timeout }));
+  assert.ok(Number.isFinite(tr.blankMs));
+  const r = analyzeTrial(tr);
+  assert.ok(r.ok, r.reason);
+  assert.ok(r.probe && Math.abs(r.ratio - 0.9) < 0.02, `ratio ${r.ratio}`);
+  assert.ok(r.blankLagMs < 40, `blank lag ${r.blankLagMs}`);
+});
+
+test('a visible flick is unchanged: it ends on a hit, not at the first stop', () => {
+  const { tr, task } = runFlick(false, 0.9);
+  // Undershot by 10% and never clicked: still open until the timeout, not stopped early.
+  assert.ok(!tr || !tr.probe);
+  assert.equal(task.blanked, false);
+});
+
+test('clicks during a probe are logged and cannot hit the hidden target', () => {
+  now = 5000;
+  const task = new AimTask({ canvas, degPerCount: DPC, rounds: [{ index: 1, targets: [{ theta: 0, ampDeg: 8, radiusDeg: 8 / 14, probe: true }] }] });
+  task.state = 'running';
+  task.target = { kind: 'centre', yaw: 0, pitch: 0, radiusDeg: 1.5 };
+  task.onButton(0, now);
+  const req = requiredCounts(task.cam, task.target.yaw, task.target.pitch, DPC);
+  task.onMove(Math.round(req[0]), Math.round(req[1]), now + 300);   // straight onto the target
+  task.onButton(0, now + 320);
+  assert.ok(task.trial, 'the click did not end the probe');
+  assert.deepEqual(task.trial.clickLog.map((c) => c.hit), [false]);
+  task.destroy();
+});

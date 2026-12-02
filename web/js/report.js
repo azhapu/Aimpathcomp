@@ -29,6 +29,7 @@ const REASONS = {
   'mouse-lifted': 'mouse lifted mid-flick',
   misdirected: 'first flick started in the wrong direction',
   'analysis-error': 'could not be analysed',
+  'late-blank': 'hidden target vanished too late after the flick started',
 };
 
 export function reasonLabel(code) {
@@ -191,6 +192,11 @@ export function normalizeFit(fit, results, current) {
     bias8,
     curve,
     warnings: Array.isArray(fit.warnings) ? fit.warnings : [],
+    source: fit.source || 'all',
+    probeTrials: fit.probeTrials ?? 0,
+    rotation: fit.rotation || null,
+    crossCheck: fit.crossCheck || null,
+    diagnostics: Array.isArray(fit.diagnostics) ? fit.diagnostics : null,
   };
 }
 
@@ -260,8 +266,10 @@ export function overallText(ratio) {
  * Adapter config for a fit. baseCfg (the adapter's current config, if any)
  * keeps rotation, reset time and the chord toggle; DPI sets direction smoothing.
  */
-export function profileFromFit(nf, session, baseCfg = null, date = new Date()) {
-  const base = baseCfg || (session?.current ? { rotationCdeg: session.current.rotationCdeg || 0 } : null);
+export function profileFromFit(nf, session, baseCfg = null, date = new Date(), rotationDeg = null) {
+  let base = baseCfg || (session?.current ? { rotationCdeg: session.current.rotationCdeg || 0 } : null);
+  // A grip-angle rotation is only passed in once two sessions agree (rotationConfirmed).
+  if (Number.isFinite(rotationDeg)) base = { ...(base || {}), rotationCdeg: Math.round(rotationDeg * 100) };
   const p = (n) => String(n).padStart(2, '0');
   const label = `cal ${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
   return profileFromGains(nf.gains, { dpi: session?.dpi || session?.settings?.dpi || 0, base, label, linear: false });

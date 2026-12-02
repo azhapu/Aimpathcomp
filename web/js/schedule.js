@@ -11,6 +11,11 @@ export const DIRECTIONS = 16;
 export const MIN_SEPARATION = 45;
 export const PRESETS = { quick: 3, standard: 5 };
 export const WARMUP_TARGETS = 24;
+// Every other outward flick is a probe: the target vanishes as soon as the
+// flick starts, so the first stop shows the uncorrected aim (analysis.js).
+// Half, not a third: with fewer probes the fit has too little data to resolve
+// the shape of the curve (web/test/path.test.mjs).
+export const PROBE_SHARE = 0.5;
 
 export function mulberry32(seed) {
   let s = seed >>> 0;
@@ -85,18 +90,22 @@ export function orderTargets(rand, items, minSep = MIN_SEPARATION, prevTheta = n
   return [...best.out, ...best.rest];
 }
 
-function makeRound(rand, { index, warmup = false, nDirs, amplitudes, prevTheta }) {
-  const targets = orderTargets(rand, makeTargetSet(rand, nDirs, amplitudes), MIN_SEPARATION, prevTheta);
+function makeRound(rand, { index, warmup = false, nDirs, amplitudes, prevTheta, probes = false }) {
+  const set = makeTargetSet(rand, nDirs, amplitudes);
+  // Balanced across directions and amplitudes: alternate within each direction,
+  // with the starting parity flipped every round.
+  if (probes) set.forEach((t, i) => { t.probe = (i + index) % 2 === 0; });
+  const targets = orderTargets(rand, set, MIN_SEPARATION, prevTheta);
   return { index, warmup, targets };
 }
 
 /** Analysed rounds: [{ index: 1.., warmup: false, targets: [{theta, ampDeg, radiusDeg}] x48 }]. */
-export function makeSchedule({ rounds = PRESETS.standard, seed = 1 } = {}) {
+export function makeSchedule({ rounds = PRESETS.standard, seed = 1, probes = true } = {}) {
   const rand = mulberry32(seed);
   const out = [];
   let prev = null;
   for (let r = 0; r < rounds; r++) {
-    const round = makeRound(rand, { index: r + 1, nDirs: DIRECTIONS, amplitudes: AMPLITUDES, prevTheta: prev });
+    const round = makeRound(rand, { index: r + 1, nDirs: DIRECTIONS, amplitudes: AMPLITUDES, prevTheta: prev, probes });
     prev = round.targets[round.targets.length - 1].theta;
     out.push(round);
   }
@@ -104,16 +113,16 @@ export function makeSchedule({ rounds = PRESETS.standard, seed = 1 } = {}) {
 }
 
 /** Warm-up round (not analysed): 8 directions x 3 amplitudes = 24 targets. */
-export function makeWarmup({ seed = 1, count = WARMUP_TARGETS } = {}) {
+export function makeWarmup({ seed = 1, count = WARMUP_TARGETS, probes = true } = {}) {
   const rand = mulberry32((seed ^ 0x5bd1e995) >>> 0);
   const nDirs = Math.max(1, Math.round(count / AMPLITUDES.length));
-  return makeRound(rand, { index: 0, warmup: true, nDirs, amplitudes: AMPLITUDES, prevTheta: null });
+  return makeRound(rand, { index: 0, warmup: true, nDirs, amplitudes: AMPLITUDES, prevTheta: null, probes });
 }
 
 /** Warm-up followed by the analysed rounds, ready for the aim task. */
-export function makeCalibrationPlan({ rounds = PRESETS.standard, seed = 1, warmup = true } = {}) {
-  const plan = makeSchedule({ rounds, seed });
-  return warmup ? [makeWarmup({ seed }), ...plan] : plan;
+export function makeCalibrationPlan({ rounds = PRESETS.standard, seed = 1, warmup = true, probes = true } = {}) {
+  const plan = makeSchedule({ rounds, seed, probes });
+  return warmup ? [makeWarmup({ seed, probes }), ...plan] : plan;
 }
 
 /** Blocks for the blind A/B test: each 24 targets (8 directions x 3 amplitudes). */

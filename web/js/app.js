@@ -4,6 +4,7 @@ import { OmniDevice, webHidSupported } from './device.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { analysedTrials, analyzeTrials, fitResults, parseSession } from './report.js';
 import { TaskScreen } from './task-screen.js';
+import { rotationStatus, previousRotation, rememberRotation } from './path-view.js';
 import { captureToken, detectDesktop, isDesktop, desktopApi } from './desktop.js';
 import { $, $$, toast } from './ui.js';
 import * as calibrateView from './view-calibrate.js';
@@ -39,6 +40,8 @@ export const ctx = {
   trials: null,         // analysed (non warm-up) trials of the session
   results: null,        // analyzeTrial() output per trial; kept by identity so fits are cached
   fit: null,            // normalised fit, see report.normalizeFit()
+  rotationState: null,  // path-view.rotationStatus() of the fit: is a grip-angle rotation confirmed?
+  applyRotation: true,  // the user's choice once it is
   force: false,         // "Apply anyway" for the current session
   adapterGuard: null,   // { restore(): Promise } while a session changes the adapter state
   task: null,           // TaskScreen
@@ -94,6 +97,7 @@ export const ctx = {
     this.trials = analysedTrials(session);
     this.results = analyzeTrials(this.trials, session.degPerCount);
     this.force = false;
+    this.applyRotation = true;
     this.refit();
     this.emit('session');
   },
@@ -109,7 +113,16 @@ export const ctx = {
       bootstrap: 200,
       seed: (this.session.seed >>> 0) || 12345,
     }, this.session.current || null);
+    // Grip angle: confirmed only when the previous calibration found the same twist.
+    const sim = !!this.session.simulated;
+    this.rotationState = rotationStatus(this.fit.rotation, sim ? null : previousRotation(this.session.created));
+    if (!sim) rememberRotation(this.session.created, this.fit.rotation);
     this.emit('fit');
+  },
+
+  /** Rotation (deg) every exported or applied profile should carry, or null to keep the current one. */
+  rotationToApply() {
+    return this.rotationState?.canApply && this.applyRotation !== false ? this.fit.rotation.suggestedDeg : null;
   },
 
   /** Re-reads the app's state; emits 'desktop' when it changed. No-op on the website. */
