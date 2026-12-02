@@ -305,6 +305,7 @@ function start() {
         title: info.round.warmup ? 'Warm-up done' : `Round ${info.round.index} of ${rounds} done`,
         body: [
           `This round: ${r.flicks} flicks (${r.probes} with a hidden target), ${fmt.rate(r.hitRate)} of the visible ones hit, ${fmt.rate(r.accuracy)} click accuracy.`,
+          r.offscreen ? `${r.offscreen} target${r.offscreen === 1 ? '' : 's'} started off the screen, so ${r.offscreen === 1 ? 'it was' : 'they were'} kept visible instead of hidden. Make the window bigger or use fullscreen so every target fits.` : null,
           stats(task),
           `${left} round${left === 1 ? '' : 's'} left. Take a short break if you like.`,
         ],

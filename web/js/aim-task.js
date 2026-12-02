@@ -15,6 +15,7 @@ const BLANK_FRAC = 0.02;    // hide once the hand has covered 2% of the distance
                             // (well inside the ~100 ms it takes vision to steer a movement)
 const BLANK_MIN_DEG = 0.25; // ...and at least this much view angle, so a twitch or sensor jitter does not
 const BLANK_COS = 0.7;      // ...heading within about 45 deg of the target, so drifting the other way does not
+const ONSCREEN_MARGIN = 0.05;  // a probe's target must sit this far (share of the view) inside every edge
 const STALL_MS = 450;       // hidden but the flick never got going: end the trial instead of leaving a blank screen
 const STOP_MS = 80;         // a probe ends when the hand has been (nearly) still this long
 const STOP_SPEED_FRAC = 0.08;  // "nearly still": below this share of the flick's peak speed
@@ -265,8 +266,31 @@ export class AimTask {
     this.startTrial('return', ts, prev ? (prev.theta + 180) % 360 : null, prev?.ampDeg ?? null);
   }
 
+  /**
+   * Is the whole target on screen, a margin inside every edge? A probe's target
+   * must be: you cannot aim at a target you never saw. With a short or narrow
+   * window (not fullscreen) the far up/down targets can start off-screen.
+   */
+  targetOnScreen(t) {
+    const W = this.cssW, H = this.cssH;
+    if (!(W > 0 && H > 0)) return false;
+    const f = W / 2 / Math.tan((this.hFov / 2) * D2R);
+    const pt = project(this.cam, t.yaw, t.pitch, f, W, H);
+    if (!pt) return false;
+    const r = (f * Math.tan(t.radiusDeg * D2R)) / pt[2];
+    const mx = ONSCREEN_MARGIN * W + r, my = ONSCREEN_MARGIN * H + r;
+    return pt[0] >= mx && pt[0] <= W - mx && pt[1] >= my && pt[1] <= H - my;
+  }
+
   startTrial(kind, ts, thetaPlanned, ampDeg) {
     const t = this.target;
+    let offscreen = false;
+    if (t.probe && !this.targetOnScreen(t)) {
+      // Never hide a target that was not visible: this flick becomes a normal visible one.
+      t.probe = false;
+      offscreen = true;
+      this.offscreenProbes = (this.offscreenProbes || 0) + 1;
+    }
     const req = requiredCounts(this.cam, t.yaw, t.pitch, this.dpc);
     this.spawnTs = ts;
     this.acc = { x: 0, y: 0, lastT: 0 };
@@ -285,6 +309,7 @@ export class AimTask {
       t: [0], x: [0], y: [0],
       hit: false, hitMs: null, clicks: 0, clickLog: [], timeout: false,
       blankMs: null, probeStopped: false,
+      ...(offscreen ? { probeSkipped: 'offscreen' } : {}),
       applied: this.applied,
       degPerCount: this.dpc,
     };
@@ -328,9 +353,10 @@ export class AimTask {
     // Probe flicks have no visible target to hit, so hit statistics use the visible ones.
     const outs = all.filter((t) => !t.probe);
     const probes = all.length - outs.length;
+    const offscreen = all.filter((t) => t.probeSkipped === 'offscreen').length;
     const hits = outs.filter((t) => t.hit).length;
     const shots = outs.reduce((s, t) => s + t.clicks, 0);
-    return { flicks: all.length, probes, hits, timeouts: outs.length - hits, shots, hitRate: outs.length ? hits / outs.length : 0, accuracy: shots ? hits / shots : 0 };
+    return { flicks: all.length, probes, offscreen, hits, timeouts: outs.length - hits, shots, hitRate: outs.length ? hits / outs.length : 0, accuracy: shots ? hits / shots : 0 };
   }
 
   updateHud() {

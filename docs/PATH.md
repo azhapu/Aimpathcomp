@@ -30,6 +30,10 @@ The fix removes the cause instead of trying to model it out afterwards.
   after the hand stops instead of leaving a blank screen. This is checked on raw counts in
   the input handler, so it happens within a few milliseconds. Vision needs about
   100 ms to steer a movement, so there is nothing left for a correction to act on.
+* A target is hidden only if it was **fully on screen** when it appeared (5% inside
+  every edge). In a short or narrow window the far up/down targets can start
+  off-screen; those flicks stay visible, and the round summary says how many and
+  suggests a bigger window or fullscreen.
 * The trial ends at the **first stop**: no input for 80 ms, or speed below 8% of
   the flick's peak for 80 ms. The player does not click.
 * `analyzeTrial` treats a probe's endpoint as the first stop or reversal. The

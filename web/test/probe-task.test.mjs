@@ -112,3 +112,31 @@ test('a hidden target whose flick never gets going ends quickly instead of leavi
   assert.equal(task.trial, null, 'ended about 450 ms after the hand stopped, not at the 3 s timeout');
   task.destroy();
 });
+
+test('a hidden target that would start off-screen stays visible instead', () => {
+  // A short, wide window: 28 deg up does not fit vertically.
+  const shortCanvas = { ...canvas, clientWidth: 1280, clientHeight: 360 };
+  now = 20000;
+  const task = new AimTask({ canvas: shortCanvas, degPerCount: DPC, rounds: [{ index: 1, targets: [
+    { theta: 90, ampDeg: 28, radiusDeg: 2, probe: true },
+    { theta: 0, ampDeg: 16, radiusDeg: 16 / 14, probe: true },
+  ] }] });
+  task.state = 'running';
+  task.target = { kind: 'centre', yaw: 0, pitch: 0, radiusDeg: 1.5 };
+  task.onButton(0, now);
+  assert.equal(task.trial.probe, false, 'off-screen target was hidden');
+  assert.equal(task.trial.probeSkipped, 'offscreen');
+  // Move toward it: it must never vanish.
+  for (let i = 1; i <= 20; i++) task.onMove(0, -30, now + 200 + i * 4);
+  assert.equal(task.blanked, false);
+  task.destroy();
+  // The one straight ahead to the right fits and stays a probe.
+  const ok = new AimTask({ canvas: shortCanvas, degPerCount: DPC, rounds: [{ index: 1, targets: [{ theta: 0, ampDeg: 16, radiusDeg: 16 / 14, probe: true }] }] });
+  ok.state = 'running';
+  ok.target = { kind: 'centre', yaw: 0, pitch: 0, radiusDeg: 1.5 };
+  ok.onButton(0, now);
+  assert.equal(ok.trial.probe, true);
+  assert.equal(ok.statsFor(() => true).offscreen, 0);
+  ok.destroy();
+  assert.equal(task.statsFor(() => true).offscreen, 0, 'no finished trials yet');
+});
