@@ -80,6 +80,10 @@ export function init(c) {
     download('settings.json', rawAccelSettings(profile()));
     toast('Back up your current Raw Accel settings.json before replacing it. See Export for the steps.', 'info', 7000);
   });
+  // Where downloads are blocked (embedded pages), the raw session can still be copied and pasted elsewhere.
+  $('#act-session-copy').addEventListener('click', () => {
+    if (ctx.session) copyWithToast(JSON.stringify(ctx.session), 'Session data copied. Paste it into a file or a message.');
+  });
   $('#act-session').addEventListener('click', () => {
     if (ctx.session) download(`omnisens-session-${dateStamp()}.json`, JSON.stringify(ctx.session));
   });

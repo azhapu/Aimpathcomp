@@ -20,6 +20,8 @@ export class TaskScreen {
     this.wentFullscreen = false;
     this.goBtn.addEventListener('click', () => this.onGo());
     this.quitBtn.addEventListener('click', () => this.onQuit());
+    this.quitArmed = null;      // timer while "click again to quit" is showing
+    this.quitLabel = this.quitBtn.textContent;
   }
 
   get active() { return !!this.task; }
@@ -110,11 +112,27 @@ export class TaskScreen {
     }
   }
 
+  /**
+   * Two clicks to quit, confirmed in the page itself: window.confirm is refused
+   * in sandboxed frames (embedded pages), where it would make Quit do nothing.
+   */
   onQuit() {
     if (!this.task) return;
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(this.opts.quitText || 'Quit this session?')) return;
+    if (!this.quitArmed) {
+      this.quitBtn.textContent = 'Click again to quit';
+      this.errEl.textContent = this.opts.quitText || 'Quit this session?';
+      this.quitArmed = setTimeout(() => this.disarmQuit(), 4000);
+      return;
+    }
+    this.disarmQuit();
     this.opts.onQuit?.(this.task);
+  }
+
+  disarmQuit() {
+    clearTimeout(this.quitArmed);
+    this.quitArmed = null;
+    this.quitBtn.textContent = this.quitLabel;
+    this.errEl.textContent = '';
   }
 
   close() {
